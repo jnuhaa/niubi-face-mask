@@ -1,0 +1,160 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #f3f1eb;
+  color: #161616;
+  font: 14px/1.4 Arial, sans-serif;
+}
+
+body {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  min-height: 100vh;
+}
+
+.panel {
+  padding: 20px;
+  border-right: 1px solid #d7d1c7;
+  background: #fbfaf7;
+}
+
+.panel-head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.panel-head p {
+  margin: 6px 0 0;
+  color: #666;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.panel button {
+  border: 1px solid #161616;
+  background: #161616;
+  color: #fff;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.panel button + button {
+  background: transparent;
+  color: #161616;
+}
+
+.meta {
+  margin-top: 18px;
+  padding: 12px 0;
+  border-top: 1px solid #e3ddd3;
+  border-bottom: 1px solid #e3ddd3;
+}
+
+.meta div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.meta div + div {
+  margin-top: 6px;
+}
+
+.panel label {
+  display: grid;
+  grid-template-columns: 72px 1fr 52px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.panel input[type="range"] {
+  width: 100%;
+}
+
+.panel output {
+  text-align: right;
+  color: #666;
+}
+
+.debug-group {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #e3ddd3;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.check-row input {
+  width: auto;
+}
+
+.debug-readout {
+  margin-top: 18px;
+}
+
+#errorLog {
+  margin-top: 18px;
+  padding: 10px;
+  min-height: 96px;
+  white-space: pre-wrap;
+  background: #f7f4ee;
+  border: 1px solid #e3ddd3;
+  color: #7a2d2d;
+  overflow-wrap: anywhere;
+}
+
+.stage {
+  position: relative;
+  min-height: 100vh;
+  overflow: hidden;
+  background: #0a0a0a;
+}
+
+#webcam,
+#threeCanvas,
+#debugCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#webcam {
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+#threeCanvas {
+  pointer-events: none;
+}
+
+#debugCanvas {
+  pointer-events: none;
+}
+
+@media (max-width: 800px) {
+  body {
+    grid-template-columns: 1fr;
+  }
+
+  .panel {
+    border-right: 0;
+    border-bottom: 1px solid #d7d1c7;
+  }
+
+  .stage {
+    min-height: 60vh;
+  }
+}
