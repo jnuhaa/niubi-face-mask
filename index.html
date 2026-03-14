@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SOF WebXR Test</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <aside class="panel">
+      <div class="panel-head">
+        <h1>Face Mask Test</h1>
+        <p>Simple controls for camera and mask tuning.</p>
+      </div>
+
+      <div class="actions">
+        <button id="startButton" type="button">Start camera</button>
+        <button id="resetButton" type="button">Reset</button>
+      </div>
+
+      <div class="meta">
+        <div>Status <span id="statusText">Idle</span></div>
+        <div>
+          Model
+          <span>
+            <select id="modelSelect"></select>
+          </span>
+        </div>
+        <div>Context <span id="contextText">Checking</span></div>
+        <div>Permission <span id="permissionText">Checking</span></div>
+      </div>
+
+      <label>
+        <span>Scale</span>
+        <input id="scaleInput" type="range" min="0.5" max="20" step="0.1" value="5.5" />
+        <output id="scaleValue">5.50</output>
+      </label>
+      <label>
+        <span>Offset X</span>
+        <input id="offsetXInput" type="range" min="-0.5" max="0.5" step="0.01" value="0" />
+        <output id="offsetXValue">0.00</output>
+      </label>
+      <label>
+        <span>Offset Y</span>
+        <input id="offsetYInput" type="range" min="-0.5" max="0.5" step="0.01" value="-0.1" />
+        <output id="offsetYValue">-0.10</output>
+      </label>
+      <label>
+        <span>Offset Z</span>
+        <input id="offsetZInput" type="range" min="-1" max="1" step="0.01" value="0" />
+        <output id="offsetZValue">0.00</output>
+      </label>
+      <label>
+        <span>Rotate X</span>
+        <input id="rotateXInput" type="range" min="-1.5" max="1.5" step="0.01" value="0" />
+        <output id="rotateXValue">0.00</output>
+      </label>
+      <label>
+        <span>Rotate Y</span>
+        <input id="rotateYInput" type="range" min="-3.15" max="3.15" step="0.01" value="0" />
+        <output id="rotateYValue">0.00</output>
+      </label>
+
+      <div class="debug-group">
+        <label class="check-row">
+          <input id="showModelInput" type="checkbox" checked />
+          <span>Show model</span>
+        </label>
+        <label class="check-row">
+          <input id="wireframeInput" type="checkbox" />
+          <span>Wireframe</span>
+        </label>
+        <label class="check-row">
+          <input id="showAxesInput" type="checkbox" />
+          <span>Face axes</span>
+        </label>
+        <label class="check-row">
+          <input id="showProbeInput" type="checkbox" />
+          <span>Debug probe</span>
+        </label>
+        <label class="check-row">
+          <input id="showLandmarksInput" type="checkbox" />
+          <span>2D landmarks</span>
+        </label>
+        <label class="check-row">
+          <input id="lockModelInput" type="checkbox" />
+          <span>Lock model to camera</span>
+        </label>
+        <label class="check-row">
+          <input id="scenePreviewInput" type="checkbox" />
+          <span>Scene preview</span>
+        </label>
+      </div>
+
+      <div class="meta debug-readout">
+        <div>Mask <span id="maskStateText">not loaded</span></div>
+        <div>Anchor <span id="anchorStateText">no face</span></div>
+        <div>Pos <span id="anchorPositionText">0, 0, 0</span></div>
+        <div>Scale <span id="anchorScaleText">0, 0, 0</span></div>
+        <div>Rot <span id="anchorRotationText">0, 0, 0</span></div>
+      </div>
+
+      <pre id="errorLog">No errors.</pre>
+    </aside>
+
+    <main class="stage" id="stage">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="threeCanvas"></canvas>
+      <canvas id="debugCanvas"></canvas>
+    </main>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

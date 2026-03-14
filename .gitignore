@@ -1,0 +1,8 @@
+# Dependencies
+node_modules/
+
+# Assets
+assets/
+
+# Archives
+*.zip
