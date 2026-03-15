@@ -43,6 +43,9 @@ const showLandmarksInput = document.querySelector("#showLandmarksInput");
 const lockModelInput = document.querySelector("#lockModelInput");
 const scenePreviewInput = document.querySelector("#scenePreviewInput");
 
+const smoothingInput = document.querySelector("#smoothingInput");
+const smoothingValue = document.querySelector("#smoothingValue");
+
 let animationFrameId = 0;
 let videoStream = null;
 let faceLandmarker = null;
@@ -54,7 +57,21 @@ let smoothedPosition = new THREE.Vector3();
 let smoothedQuaternion = new THREE.Quaternion();
 let smoothedScale = new THREE.Vector3(1, 1, 1);
 let hasSmoothedPose = false;
-let currentModelKey = "debug-cube";
+let currentModelKey = null;
+let lastFaceDetectedAt = 0;
+let hasLockedAnchorPosition = false;
+let isStartingCamera = false;
+const lockedAnchorPosition = new THREE.Vector3();
+
+const trackingConfig = {
+  worldUnitsPerCm: 10,
+  scenePreviewDepthUnitsPerCm: 0.5,
+  scaleReferenceMeters: 1,
+  anchorBaseScale: 120,
+  lostFaceHoldMs: 120,
+  minAnchorZ: -1500,
+  maxAnchorCameraPadding: 20,
+};
 
 const modelFiles = import.meta.glob("./masks/*.{glb,gltf}", {
   eager: true,
@@ -71,11 +88,12 @@ const availableModels = [
     url,
   })),
 ];
+currentModelKey = availableModels.find((model) => model.type === "gltf")?.key ?? "debug-cube";
 
 const defaultTweaks = {
-  scale: 5.5,
+  scale: 7,
   offsetX: 0,
-  offsetY: -0.1,
+  offsetY: 0.0012,
   offsetZ: 0,
   rotateX: 0,
   rotateY: 0,
@@ -83,6 +101,12 @@ const defaultTweaks = {
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+const CROP_SIZE = 480;
+const cropCanvas = document.createElement("canvas");
+cropCanvas.width = CROP_SIZE;
+cropCanvas.height = CROP_SIZE;
+const cropCtx = cropCanvas.getContext("2d");
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
@@ -113,6 +137,9 @@ const probe = new THREE.Mesh(
 probe.visible = false;
 anchor.add(probe);
 
+const modelOffsetGroup = new THREE.Group();
+anchor.add(modelOffsetGroup);
+
 function setStatus(text) {
   if (text === currentStatus) {
     return;
@@ -136,6 +163,18 @@ function setError(error) {
   errorLog.textContent = String(error);
 }
 
+function cmToWorldUnits(valueCm) {
+  return valueCm * trackingConfig.worldUnitsPerCm;
+}
+
+function cmToWorldUnitsZ(valueCm) {
+  return valueCm * trackingConfig.scenePreviewDepthUnitsPerCm;
+}
+
+function metersToScaleMultiplier(valueMeters) {
+  return valueMeters / trackingConfig.scaleReferenceMeters;
+}
+
 function updateValueLabels() {
   scaleValue.textContent = Number(scaleInput.value).toFixed(2);
   offsetXValue.textContent = Number(offsetXInput.value).toFixed(2);
@@ -148,8 +187,8 @@ function updateValueLabels() {
 function getVideoCoverMetrics() {
   const stageWidth = stage.clientWidth;
   const stageHeight = stage.clientHeight;
-  const videoWidth = video.videoWidth || 1;
-  const videoHeight = video.videoHeight || 1;
+  const videoWidth = cropCanvas.width || 1;
+  const videoHeight = cropCanvas.height || 1;
   const scale = Math.max(stageWidth / videoWidth, stageHeight / videoHeight);
   const drawWidth = videoWidth * scale;
   const drawHeight = videoHeight * scale;
@@ -173,8 +212,24 @@ function landmarkToScreen(point) {
   };
 }
 
+function screenToWorldAtDepth(screenX, screenY, worldZ) {
+  const ndcX = (screenX / stage.clientWidth) * 2 - 1;
+  const ndcY = -(screenY / stage.clientHeight) * 2 + 1;
+  const pointOnRay = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera);
+  const rayDirection = pointOnRay.sub(camera.position);
+
+  if (Math.abs(rayDirection.z) < 1e-6) {
+    return null;
+  }
+
+  const t = (worldZ - camera.position.z) / rayDirection.z;
+  return camera.position.clone().add(rayDirection.multiplyScalar(t));
+}
+
 function drawLandmarks(points) {
-  debugContext.clearRect(0, 0, debugCanvas.width, debugCanvas.height);
+  const w = stage.clientWidth;
+  const h = stage.clientHeight;
+  debugContext.clearRect(0, 0, w, h);
 
   if (!showLandmarksInput.checked || !points) {
     return;
@@ -213,6 +268,13 @@ function updateMaterialDebug() {
 function applyTweaks() {
   updateValueLabels();
   updateMaterialDebug();
+  if (!lockModelInput.checked) {
+    hasLockedAnchorPosition = false;
+  }
+
+  if (!scenePreviewInput.checked) {
+    updateModelOffset();
+  }
 }
 
 function resetTweaks() {
@@ -237,7 +299,7 @@ async function loadSelectedModel() {
   currentModelKey = selected.key;
 
   if (modelRoot) {
-    anchor.remove(modelRoot);
+    modelOffsetGroup.remove(modelRoot);
     modelRoot.traverse?.((child) => {
       if (child.isMesh) {
         child.geometry?.dispose?.();
@@ -255,21 +317,25 @@ async function loadSelectedModel() {
   } else {
     const gltf = await loader.loadAsync(selected.url);
     modelRoot = new THREE.Group();
+    gltf.scene.rotation.x = Math.PI;
+    gltf.scene.rotation.y = Math.PI;
     gltf.scene.rotation.z = Math.PI;
     modelRoot.add(gltf.scene);
   }
 
-  anchor.add(modelRoot);
+  modelOffsetGroup.add(modelRoot);
   updateMaterialDebug();
 }
 
 function resizeStage() {
   const width = stage.clientWidth;
   const height = stage.clientHeight;
+  const dpr = Math.min(window.devicePixelRatio, 2);
 
   renderer.setSize(width, height, false);
-  debugCanvas.width = width;
-  debugCanvas.height = height;
+  debugCanvas.width = width * dpr;
+  debugCanvas.height = height * dpr;
+  debugContext.setTransform(dpr, 0, 0, dpr, 0, 0);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
@@ -280,41 +346,123 @@ function updateDebugReadout() {
   anchorRotationText.textContent = `${anchor.rotation.x.toFixed(2)}, ${anchor.rotation.y.toFixed(2)}, ${anchor.rotation.z.toFixed(2)}`;
 }
 
-function getFocalLengthPx() {
-  return (stage.clientHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+function parseFacePoseMatrix(facialMatrix) {
+  const values = facialMatrix?.data;
+  if (
+    facialMatrix?.rows !== 4 ||
+    facialMatrix?.columns !== 4 ||
+    !Array.isArray(values) ||
+    values.length !== 16 ||
+    values.some((value) => !Number.isFinite(value))
+  ) {
+    return null;
+  }
+
+  const matrix = new THREE.Matrix4().fromArray(values);
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  matrix.decompose(position, quaternion, scale);
+
+  if (
+    !Number.isFinite(position.x) ||
+    !Number.isFinite(position.y) ||
+    !Number.isFinite(position.z) ||
+    !Number.isFinite(quaternion.x) ||
+    !Number.isFinite(quaternion.y) ||
+    !Number.isFinite(quaternion.z) ||
+    !Number.isFinite(quaternion.w) ||
+    !Number.isFinite(scale.x) ||
+    !Number.isFinite(scale.y) ||
+    !Number.isFinite(scale.z) ||
+    scale.lengthSq() === 0
+  ) {
+    return null;
+  }
+
+  return { matrix, position, quaternion, scale };
 }
 
-function screenToWorld(screenX, screenY, depthZ) {
-  const focalLengthPx = getFocalLengthPx();
-  const cameraToObject = camera.position.z - depthZ;
+function convertFacePoseToScene(facePose, anchorLandmark) {
+  if (!facePose) {
+    return null;
+  }
 
-  return new THREE.Vector3(
-    ((screenX - stage.clientWidth / 2) * cameraToObject) / focalLengthPx,
-    ((stage.clientHeight / 2 - screenY) * cameraToObject) / focalLengthPx,
-    depthZ,
+  const matrixPosition = facePose.position.clone().multiplyScalar(trackingConfig.worldUnitsPerCm);
+  matrixPosition.x *= -1;
+  matrixPosition.add(camera.position);
+  const targetZ = THREE.MathUtils.clamp(
+    matrixPosition.z,
+    trackingConfig.minAnchorZ,
+    camera.position.z - trackingConfig.maxAnchorCameraPadding,
   );
+  let scenePosition = matrixPosition;
+  if (anchorLandmark) {
+    const anchor2D = landmarkToScreen(anchorLandmark);
+    const anchorWorld = screenToWorldAtDepth(anchor2D.x, anchor2D.y, targetZ);
+    if (anchorWorld) {
+      scenePosition = anchorWorld;
+    }
+  }
+  scenePosition.z = targetZ;
+
+  const sceneQuaternion = facePose.quaternion.clone();
+  sceneQuaternion.y *= -1;
+  sceneQuaternion.z *= -1;
+  const uniformScale = (Math.abs(facePose.scale.x) + Math.abs(facePose.scale.y) + Math.abs(facePose.scale.z)) / 3;
+  const sceneScale = new THREE.Vector3().setScalar(uniformScale * trackingConfig.anchorBaseScale);
+
+  if (
+    !Number.isFinite(scenePosition.x) ||
+    !Number.isFinite(scenePosition.y) ||
+    !Number.isFinite(scenePosition.z) ||
+    !Number.isFinite(sceneScale.x) ||
+    sceneScale.lengthSq() === 0
+  ) {
+    return null;
+  }
+
+  return {
+    position: scenePosition,
+    quaternion: sceneQuaternion,
+    scale: sceneScale,
+  };
 }
 
-function landmarkToMetric(point) {
-  const screen = landmarkToScreen(point);
+function getSmoothingAlpha() {
+  // slider 0 = instant (alpha 1.0), slider 0.98 = very smooth (alpha ~0.02)
+  return 1.0 - Number(smoothingInput.value);
+}
 
-  return new THREE.Vector3(
-    screen.x - stage.clientWidth / 2,
-    stage.clientHeight / 2 - screen.y,
-    -point.z * stage.clientWidth,
+function updateModelOffset() {
+  modelOffsetGroup.position.set(
+    cmToWorldUnits(Number(offsetXInput.value)),
+    -cmToWorldUnits(Number(offsetYInput.value)),
+    cmToWorldUnits(Number(offsetZInput.value)),
   );
 }
 
 function setAnchorPose(position, quaternion, scale) {
+  const targetQuaternion = quaternion.clone();
+  if (hasSmoothedPose && smoothedQuaternion.dot(targetQuaternion) < 0) {
+    targetQuaternion.set(
+      -targetQuaternion.x,
+      -targetQuaternion.y,
+      -targetQuaternion.z,
+      -targetQuaternion.w,
+    );
+  }
+
   if (!hasSmoothedPose) {
     smoothedPosition.copy(position);
-    smoothedQuaternion.copy(quaternion);
+    smoothedQuaternion.copy(targetQuaternion);
     smoothedScale.copy(scale);
     hasSmoothedPose = true;
   } else {
-    smoothedPosition.lerp(position, 0.35);
-    smoothedQuaternion.slerp(quaternion, 0.35);
-    smoothedScale.lerp(scale, 0.35);
+    const alpha = getSmoothingAlpha();
+    smoothedPosition.lerp(position, alpha);
+    smoothedQuaternion.slerp(targetQuaternion, alpha);
+    smoothedScale.lerp(scale, alpha);
   }
 
   anchor.position.copy(smoothedPosition);
@@ -335,7 +483,7 @@ async function setupFaceLandmarker() {
     runningMode: "VIDEO",
     numFaces: 1,
     outputFaceBlendshapes: false,
-    outputFacialTransformationMatrixes: false,
+    outputFacialTransformationMatrixes: true,
   });
 
   return faceLandmarker;
@@ -357,14 +505,26 @@ async function startVideoStream() {
   videoStream = await navigator.mediaDevices.getUserMedia({
     video: {
       facingMode: "user",
-      width: { ideal: 1280 },
-      height: { ideal: 960 },
+      width: { ideal: 1280, min: 640 },
+      height: { ideal: 960, min: 480 },
+      aspectRatio: { ideal: 4 / 3 },
     },
     audio: false,
   });
 
   video.srcObject = videoStream;
-  await video.play();
+  video.addEventListener(
+    "loadedmetadata",
+    () => {
+      console.log(
+        `[face-mask] Video actual: ${video.videoWidth}x${video.videoHeight}, DPR: ${window.devicePixelRatio}, stage: ${stage.clientWidth}x${stage.clientHeight}`,
+      );
+    },
+    { once: true },
+  );
+  // Some browsers may reject autoplay without a gesture; keep the stream alive
+  // and let the render loop start once frames are available.
+  await video.play().catch(() => {});
   resizeStage();
 }
 
@@ -403,46 +563,18 @@ async function enableTracking() {
   trackingReady = true;
 }
 
-function placeCubeFromFace(points) {
-  const leftEye2D = landmarkToScreen(points[33]);
-  const rightEye2D = landmarkToScreen(points[263]);
-  const nose2D = landmarkToScreen(points[1]);
-  const eyeDistance = Math.max(
-    40,
-    Math.hypot(rightEye2D.x - leftEye2D.x, rightEye2D.y - leftEye2D.y),
-  );
-
+function placeCubeFromFace(measurement) {
   if (scenePreviewInput.checked) {
-    anchor.position.set(0, 0, Number(offsetZInput.value) * 200);
+    anchor.position.set(0, 0, cmToWorldUnitsZ(Number(offsetZInput.value)));
     anchor.rotation.set(Number(rotateXInput.value), Number(rotateYInput.value), 0);
-    anchor.scale.setScalar(120 * Number(scaleInput.value));
+    anchor.scale.setScalar(120 * metersToScaleMultiplier(Number(scaleInput.value)));
+    modelOffsetGroup.position.set(0, 0, 0);
     anchor.visible = true;
     anchorStateText.textContent = "scene preview";
     updateDebugReadout();
     return;
   }
 
-  const nose = points[1];
-  const forehead = points[10];
-  const chin = points[152];
-  const leftTemple = points[234];
-  const rightTemple = points[454];
-
-  const leftEye = landmarkToMetric(points[33]);
-  const rightEye = landmarkToMetric(points[263]);
-  const foreheadMetric = landmarkToMetric(forehead);
-  const chinMetric = landmarkToMetric(chin);
-  const noseMetric = landmarkToMetric(nose);
-  const leftTempleMetric = landmarkToMetric(leftTemple);
-  const rightTempleMetric = landmarkToMetric(rightTemple);
-
-  const xAxis = rightEye.clone().sub(leftEye).normalize();
-  const vertical = chinMetric.clone().sub(foreheadMetric).normalize();
-  const zAxis = new THREE.Vector3().crossVectors(xAxis, vertical).normalize();
-  const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
-
-  const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
-  const landmarkQuaternion = new THREE.Quaternion().setFromRotationMatrix(basis);
   const tweakQuaternion = new THREE.Quaternion().setFromEuler(
     new THREE.Euler(
       Number(rotateXInput.value),
@@ -451,33 +583,26 @@ function placeCubeFromFace(points) {
       "XYZ",
     ),
   );
-  const finalQuaternion = landmarkQuaternion.multiply(tweakQuaternion);
-
-  const templeDistance = rightTempleMetric.distanceTo(leftTempleMetric);
-  const depthFromSize = THREE.MathUtils.clamp(900 - eyeDistance * 2.2, 250, 1100);
-  const depthFromLandmark = THREE.MathUtils.clamp(
-    500 + nose.z * 900 + Number(offsetZInput.value) * 300,
-    150,
-    1400,
+  const finalQuaternion = measurement.quaternion.clone().multiply(tweakQuaternion);
+  const worldScale = measurement.scale.clone().multiplyScalar(
+    metersToScaleMultiplier(Number(scaleInput.value)),
   );
-  const depthZ = (depthFromSize + depthFromLandmark) / 2;
+  const worldPosition = measurement.position.clone();
 
-  const centerX = lockModelInput.checked ? stage.clientWidth / 2 : nose2D.x;
-  const centerY = lockModelInput.checked ? stage.clientHeight / 2 : nose2D.y;
-  const offsetXPx = Number(offsetXInput.value) * stage.clientWidth;
-  const offsetYPx = Number(offsetYInput.value) * stage.clientHeight;
-  const worldPosition = screenToWorld(centerX + offsetXPx, centerY + offsetYPx, depthZ);
-  const faceForwardOffset = new THREE.Vector3(0, 0, Number(offsetZInput.value) * 120)
-    .applyQuaternion(finalQuaternion);
-  worldPosition.add(faceForwardOffset);
+  if (lockModelInput.checked) {
+    if (!hasLockedAnchorPosition) {
+      lockedAnchorPosition.set(0, 0, worldPosition.z);
+      hasLockedAnchorPosition = true;
+    }
+    worldPosition.copy(lockedAnchorPosition);
+  } else {
+    hasLockedAnchorPosition = false;
+  }
 
-  const worldScale = new THREE.Vector3().setScalar(
-    Math.max(40, templeDistance * 0.55) * Number(scaleInput.value),
-  );
-
+  updateModelOffset();
   setAnchorPose(worldPosition, finalQuaternion, worldScale);
   anchor.visible = true;
-  anchorStateText.textContent = lockModelInput.checked ? "camera lock" : "3d landmark pose";
+  anchorStateText.textContent = lockModelInput.checked ? "camera lock" : "matrix pose";
   updateDebugReadout();
 }
 
@@ -494,41 +619,92 @@ function updateFaceTracking() {
     return;
   }
 
+  const now = performance.now();
   lastVideoTime = video.currentTime;
-  const result = faceLandmarker.detectForVideo(video, performance.now());
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const cropSize = Math.min(vw, vh);
+  cropCtx.drawImage(video, (vw - cropSize) / 2, (vh - cropSize) / 2, cropSize, cropSize, 0, 0, CROP_SIZE, CROP_SIZE);
+
+  const result = faceLandmarker.detectForVideo(cropCanvas, now);
   const points = result.faceLandmarks?.[0] ?? null;
+  const facialMatrix = result.facialTransformationMatrixes?.[0] ?? null;
 
   drawLandmarks(points);
 
+  if (scenePreviewInput.checked) {
+    placeCubeFromFace(null);
+    setStatus("Scene preview");
+    return;
+  }
+
   if (!points) {
+    if (anchor.visible && now - lastFaceDetectedAt <= trackingConfig.lostFaceHoldMs) {
+      anchorStateText.textContent = "holding pose";
+      setStatus("Holding pose");
+      updateDebugReadout();
+      return;
+    }
+
     anchor.visible = false;
     hasSmoothedPose = false;
+    hasLockedAnchorPosition = false;
     anchorStateText.textContent = "no face";
     setStatus("Face lost");
     return;
   }
 
-  placeCubeFromFace(points);
+  const matrixPose = parseFacePoseMatrix(facialMatrix);
+  const anchor168 = points[168] ?? null;
+  const measurement = convertFacePoseToScene(matrixPose, anchor168);
+  if (!measurement) {
+    if (anchor.visible && now - lastFaceDetectedAt <= trackingConfig.lostFaceHoldMs) {
+      anchorStateText.textContent = "holding pose";
+      setStatus("Holding pose");
+      updateDebugReadout();
+      return;
+    }
+
+    anchor.visible = false;
+    hasSmoothedPose = false;
+    hasLockedAnchorPosition = false;
+    anchorStateText.textContent = "pose unavailable";
+    setStatus("Pose unavailable");
+    return;
+  }
+
+  lastFaceDetectedAt = now;
+  placeCubeFromFace(measurement);
   setStatus("Tracking face");
 }
 
 async function enableCamera() {
+  if (isStartingCamera || videoStream) {
+    return;
+  }
+
+  isStartingCamera = true;
   startButton.disabled = true;
   setError(null);
 
-  await startVideoStream();
-  setStatus("Camera on");
-  startButton.textContent = "Camera Running";
-
   try {
+    await startVideoStream();
+    setStatus("Camera on");
+    startButton.textContent = "Camera Running";
+
     await enableTracking();
     setStatus("Tracking face");
+    renderFrame();
   } catch (error) {
     setStatus("Camera on, tracking failed");
     setError(error);
+    startButton.disabled = false;
+    startButton.textContent = "Retry Camera";
+    throw error;
+  } finally {
+    isStartingCamera = false;
   }
-
-  renderFrame();
 }
 
 function renderFrame() {
@@ -569,7 +745,18 @@ for (const input of [
   input.addEventListener("change", applyTweaks);
 }
 
+smoothingInput.addEventListener("input", () => {
+  smoothingValue.textContent = Number(smoothingInput.value).toFixed(2);
+});
+
 resetButton.addEventListener("click", resetTweaks);
+resetButton.addEventListener("click", () => {
+  hasSmoothedPose = false;
+  hasLockedAnchorPosition = false;
+  lastFaceDetectedAt = 0;
+  anchor.visible = false;
+  setStatus(videoStream ? "Camera on" : "Idle");
+});
 
 modelSelect.addEventListener("change", async () => {
   try {
@@ -604,3 +791,11 @@ loadSelectedModel().catch(setError);
 applyTweaks();
 setStatus("Idle");
 checkBrowserSupport();
+window.addEventListener("pointerdown", () => {
+  enableCamera().catch((error) => {
+    setStatus("Startup failed");
+    setError(error);
+    startButton.disabled = false;
+    startButton.textContent = "Retry Camera";
+  });
+}, { once: true });

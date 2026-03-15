@@ -8,15 +8,20 @@ body {
 }
 
 body {
-  display: grid;
-  grid-template-columns: 320px 1fr;
-  min-height: 100vh;
+  display: inline-flex;
+  align-items: flex-start;
+  min-width: 100%;
 }
 
 .panel {
+  width: 320px;
+  flex-shrink: 0;
   padding: 20px;
   border-right: 1px solid #d7d1c7;
   background: #fbfaf7;
+  overflow-y: auto;
+  max-height: 100vh;
+  box-sizing: border-box;
 }
 
 .panel-head h1 {
@@ -49,6 +54,11 @@ body {
   color: #161616;
 }
 
+.panel button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .meta {
   margin-top: 18px;
   padding: 12px 0;
@@ -68,20 +78,23 @@ body {
 
 .panel label {
   display: grid;
-  grid-template-columns: 72px 1fr 52px;
+  grid-template-columns: 88px 1fr 52px;
   align-items: center;
   gap: 10px;
   margin-top: 14px;
 }
 
-.panel input[type="range"] {
+.panel input[type="number"] {
   width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
 }
 
 .panel output {
   text-align: right;
   color: #666;
 }
+
 
 .debug-group {
   margin-top: 18px;
@@ -117,9 +130,12 @@ body {
 
 .stage {
   position: relative;
-  min-height: 100vh;
+  width: 480px;
+  height: 480px;
+  flex-shrink: 0;
   overflow: hidden;
   background: #0a0a0a;
+  aspect-ratio: 1;
 }
 
 #webcam,
@@ -146,15 +162,19 @@ body {
 
 @media (max-width: 800px) {
   body {
-    grid-template-columns: 1fr;
+    flex-direction: column;
   }
 
   .panel {
+    width: 100%;
+    max-height: none;
     border-right: 0;
     border-bottom: 1px solid #d7d1c7;
   }
 
   .stage {
-    min-height: 60vh;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
   }
 }
