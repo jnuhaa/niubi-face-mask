@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
+import { FaceLandmarker, HandLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 
 const FACE_LANDMARKER_MODEL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const HAND_LANDMARKER_MODEL =
+  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const INDEX_FINGER_TIP = 8;
 const VISION_WASM_URL = "/node_modules/@mediapipe/tasks-vision/wasm";
 
 const video = document.querySelector("#webcam");
@@ -42,6 +45,7 @@ const showProbeInput = document.querySelector("#showProbeInput");
 const showLandmarksInput = document.querySelector("#showLandmarksInput");
 const lockModelInput = document.querySelector("#lockModelInput");
 const scenePreviewInput = document.querySelector("#scenePreviewInput");
+const wingFlapInput = document.querySelector("#wingFlapInput");
 
 const smoothingInput = document.querySelector("#smoothingInput");
 const smoothingValue = document.querySelector("#smoothingValue");
@@ -49,6 +53,7 @@ const smoothingValue = document.querySelector("#smoothingValue");
 let animationFrameId = 0;
 let videoStream = null;
 let faceLandmarker = null;
+let handLandmarker = null;
 let lastVideoTime = -1;
 let trackingReady = false;
 let modelRoot = null;
@@ -62,6 +67,21 @@ let lastFaceDetectedAt = 0;
 let hasLockedAnchorPosition = false;
 let isStartingCamera = false;
 const lockedAnchorPosition = new THREE.Vector3();
+let cachedHandLandmarks = null;
+let trackingSource = null;
+
+const FLY_IN = {
+  state: "idle",
+  startTime: 0,
+  durationMs: 1800,
+  startScaleFactor: 0.18,
+  cornerX: 0.1,
+  cornerY: 0.1,
+  startDepth: 520,
+  startPosition: new THREE.Vector3(),
+  startScale: new THREE.Vector3(),
+  startQuaternion: new THREE.Quaternion(),
+};
 
 const trackingConfig = {
   worldUnitsPerCm: 10,
@@ -226,6 +246,29 @@ function screenToWorldAtDepth(screenX, screenY, worldZ) {
   return camera.position.clone().add(rayDirection.multiplyScalar(t));
 }
 
+function screenToWorld(screenX, screenY, depthZ) {
+  return screenToWorldAtDepth(screenX, screenY, depthZ);
+}
+
+function landmarkToMetric(point) {
+  const screen = landmarkToScreen(point);
+  return new THREE.Vector3(
+    screen.x - stage.clientWidth / 2,
+    stage.clientHeight / 2 - screen.y,
+    -point.z * stage.clientWidth,
+  );
+}
+
+function easeOutCubic(t) {
+  return 1 - (1 - t) ** 3;
+}
+
+function getFlyInStartPosition() {
+  const sx = stage.clientWidth * FLY_IN.cornerX;
+  const sy = stage.clientHeight * FLY_IN.cornerY;
+  return screenToWorld(sx, sy, FLY_IN.startDepth);
+}
+
 function drawLandmarks(points) {
   const w = stage.clientWidth;
   const h = stage.clientHeight;
@@ -325,6 +368,7 @@ async function loadSelectedModel() {
 
   modelOffsetGroup.add(modelRoot);
   updateMaterialDebug();
+  initMaskVertexDeformation();
 }
 
 function resizeStage() {
@@ -470,6 +514,178 @@ function setAnchorPose(position, quaternion, scale) {
   anchor.scale.copy(smoothedScale);
 }
 
+const WING_FLAP_FREQ = 1.2;
+const WING_FLAP_FLYING_FREQ = 15;
+const WING_FLAP_AMPLITUDE = 0.11;
+const PULSE_AMPLITUDE = 0.012;
+const PULSE_FREQ = 0.7;
+const FINGER_SCALE_FACTOR = 0.35;
+const FINGER_TILT_RAD = 0.15;
+const FINGER_PAD_OFFSET = 0.02;
+
+function initMaskVertexDeformation() {
+  if (!modelRoot) return;
+  modelRoot.traverse((child) => {
+    if (!child.isMesh || !child.geometry) return;
+    const geo = child.geometry;
+    if (!geo.attributes.position) return;
+    const pos = geo.attributes.position;
+    if (pos.array && !child.userData._basePositions) {
+      const base = new Float32Array(pos.count * 3);
+      base.set(pos.array, 0);
+      child.userData._basePositions = base;
+      const posArray = pos.array;
+      const n = posArray.length / 3;
+      const bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+      for (let i = 0; i < n; i++) {
+        const x = posArray[i * 3];
+        const y = posArray[i * 3 + 1];
+        if (x < bounds.minX) bounds.minX = x;
+        if (x > bounds.maxX) bounds.maxX = x;
+        if (y < bounds.minY) bounds.minY = y;
+        if (y > bounds.maxY) bounds.maxY = y;
+      }
+      child.userData._bounds = bounds;
+    }
+  });
+}
+
+function applyVertexDeformation(timeMs) {
+  if (!modelRoot) return;
+  modelRoot.scale.set(1, 1, 1);
+  const doFlap = wingFlapInput?.checked;
+  const tSec = timeMs / 1000;
+  const effectiveFreq = FLY_IN.state === "flying" ? WING_FLAP_FLYING_FREQ : WING_FLAP_FREQ;
+  const t = tSec * effectiveFreq;
+
+  if (!doFlap) {
+    resetVertexDeformation();
+  } else {
+    modelRoot.traverse((child) => {
+      if (!child.isMesh || !child.userData._basePositions) return;
+      const geo = child.geometry;
+      const pos = geo.attributes.position;
+      const base = child.userData._basePositions;
+      const bounds = child.userData._bounds;
+      if (!pos || !base || pos.count !== base.length / 3) return;
+
+      const posArray = pos.array;
+      const n = pos.count;
+      const spanX = (bounds?.maxX ?? 1) - (bounds?.minX ?? -1) || 1;
+
+      for (let i = 0; i < n; i++) {
+        const i3 = i * 3;
+        posArray[i3] = base[i3];
+        posArray[i3 + 1] = base[i3 + 1];
+        posArray[i3 + 2] = base[i3 + 2];
+
+        const x = base[i3];
+        const distNorm = Math.min(Math.abs(x) / (spanX * 0.5 + 0.01), 1);
+        const wingAmount = Math.pow(distNorm, 1.4);
+        const lift = Math.pow(Math.sin(t), 2);
+        const zFlap = WING_FLAP_AMPLITUDE * wingAmount * lift;
+        posArray[i3 + 2] += zFlap;
+      }
+      pos.needsUpdate = true;
+      if (geo.attributes.normal) geo.computeVertexNormals();
+    });
+  }
+
+  if (anchor.visible && modelRoot.scale.x > 0) {
+    const pulse = PULSE_AMPLITUDE * Math.sin(tSec * PULSE_FREQ);
+    const m = 1 + pulse;
+    modelRoot.scale.set(m, m, m);
+  }
+}
+
+function resetVertexDeformation() {
+  if (!modelRoot) return;
+  modelRoot.traverse((child) => {
+    if (!child.isMesh || !child.userData._basePositions) return;
+    const pos = child.geometry.attributes.position;
+    const base = child.userData._basePositions;
+    if (pos?.array && base) pos.array.set(base);
+    if (pos) pos.needsUpdate = true;
+    if (child.geometry?.attributes?.normal) child.geometry.computeVertexNormals();
+  });
+}
+
+function placeOnFinger(handLandmarks) {
+  const tip = handLandmarks[INDEX_FINGER_TIP];
+  const wrist = handLandmarks[0];
+  const tipMetric = landmarkToMetric(tip);
+  const wristMetric = landmarkToMetric(wrist);
+
+  const fingerDir = new THREE.Vector3()
+    .subVectors(tipMetric, wristMetric)
+    .normalize();
+
+  const tip2D = landmarkToScreen(tip);
+  const depthZ = THREE.MathUtils.clamp(
+    400 + tip.z * 800 + Number(offsetZInput.value) * 200,
+    200,
+    1000,
+  );
+
+  let centerX = tip2D.x + Number(offsetXInput.value) * stage.clientWidth;
+  let centerY = tip2D.y + Number(offsetYInput.value) * stage.clientHeight;
+
+  const padOffset = FINGER_PAD_OFFSET * stage.clientWidth;
+  centerX -= fingerDir.x * padOffset;
+  centerY -= fingerDir.y * padOffset;
+
+  const worldPosition = screenToWorld(centerX, centerY, depthZ);
+
+  const fingerLength = Math.hypot(
+    tip.x - wrist.x,
+    tip.y - wrist.y,
+    (tip.z - wrist.z) || 0.01,
+  );
+  const worldScale = new THREE.Vector3().setScalar(
+    Math.max(25, fingerLength * 1200) * Number(scaleInput.value) * FINGER_SCALE_FACTOR,
+  );
+
+  const forward = new THREE.Vector3(0, 0, -1);
+  const alignQuat = new THREE.Quaternion().setFromUnitVectors(
+    forward,
+    fingerDir.clone().negate(),
+  );
+  const tiltQuat = new THREE.Quaternion().setFromAxisAngle(fingerDir, FINGER_TILT_RAD);
+  const tweakQuat = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(Number(rotateXInput.value), Number(rotateYInput.value), 0, "XYZ"),
+  );
+  const finalQuaternion = alignQuat.multiply(tiltQuat).multiply(tweakQuat);
+
+  if (FLY_IN.state === "idle") {
+    FLY_IN.state = "flying";
+    FLY_IN.startTime = performance.now();
+    FLY_IN.startPosition.copy(getFlyInStartPosition());
+    FLY_IN.startScale.copy(worldScale).multiplyScalar(FLY_IN.startScaleFactor);
+    FLY_IN.startQuaternion.copy(finalQuaternion);
+  }
+
+  if (FLY_IN.state === "flying") {
+    const elapsed = performance.now() - FLY_IN.startTime;
+    const progress = THREE.MathUtils.clamp(elapsed / FLY_IN.durationMs, 0, 1);
+    const eased = easeOutCubic(progress);
+
+    anchor.position.lerpVectors(FLY_IN.startPosition, worldPosition, eased);
+    anchor.scale.lerpVectors(FLY_IN.startScale, worldScale, eased);
+    anchor.quaternion.slerpQuaternions(FLY_IN.startQuaternion, finalQuaternion, eased);
+
+    if (progress >= 1) {
+      FLY_IN.state = "landed";
+      hasSmoothedPose = false;
+    }
+  } else {
+    setAnchorPose(worldPosition, finalQuaternion, worldScale);
+  }
+
+  anchor.visible = true;
+  anchorStateText.textContent = FLY_IN.state === "flying" ? "flying to finger…" : "on finger";
+  updateDebugReadout();
+}
+
 async function setupFaceLandmarker() {
   if (faceLandmarker) {
     return faceLandmarker;
@@ -487,6 +703,17 @@ async function setupFaceLandmarker() {
   });
 
   return faceLandmarker;
+}
+
+async function setupHandLandmarker() {
+  if (handLandmarker) return handLandmarker;
+  const vision = await FilesetResolver.forVisionTasks(VISION_WASM_URL);
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: HAND_LANDMARKER_MODEL },
+    runningMode: "VIDEO",
+    numHands: 1,
+  });
+  return handLandmarker;
 }
 
 async function startVideoStream() {
@@ -558,7 +785,7 @@ async function enableTracking() {
   }
 
   setStatus("Loading tracker...");
-  await setupFaceLandmarker();
+  await Promise.all([setupFaceLandmarker(), setupHandLandmarker()]);
   await loadSelectedModel();
   trackingReady = true;
 }
@@ -631,6 +858,11 @@ function updateFaceTracking() {
   const points = result.faceLandmarks?.[0] ?? null;
   const facialMatrix = result.facialTransformationMatrixes?.[0] ?? null;
 
+  if (handLandmarker) {
+    const handResult = handLandmarker.detectForVideo(cropCanvas, now);
+    cachedHandLandmarks = handResult.landmarks?.[0] ?? null;
+  }
+
   drawLandmarks(points);
 
   if (scenePreviewInput.checked) {
@@ -639,44 +871,60 @@ function updateFaceTracking() {
     return;
   }
 
-  if (!points) {
-    if (anchor.visible && now - lastFaceDetectedAt <= trackingConfig.lostFaceHoldMs) {
-      anchorStateText.textContent = "holding pose";
-      setStatus("Holding pose");
-      updateDebugReadout();
-      return;
+  // Hand takes priority: butterfly flies to finger when hand is visible
+  if (cachedHandLandmarks) {
+    if (trackingSource !== "finger") {
+      trackingSource = "finger";
+      FLY_IN.state = "idle";
     }
-
-    anchor.visible = false;
-    hasSmoothedPose = false;
-    hasLockedAnchorPosition = false;
-    anchorStateText.textContent = "no face";
-    setStatus("Face lost");
+    placeOnFinger(cachedHandLandmarks);
+    setStatus("On finger");
     return;
   }
 
-  const matrixPose = parseFacePoseMatrix(facialMatrix);
-  const anchor168 = points[168] ?? null;
-  const measurement = convertFacePoseToScene(matrixPose, anchor168);
-  if (!measurement) {
-    if (anchor.visible && now - lastFaceDetectedAt <= trackingConfig.lostFaceHoldMs) {
-      anchorStateText.textContent = "holding pose";
-      setStatus("Holding pose");
-      updateDebugReadout();
+  if (points) {
+    if (trackingSource !== "face") {
+      trackingSource = "face";
+      FLY_IN.state = "idle";
+    }
+    const matrixPose = parseFacePoseMatrix(facialMatrix);
+    const anchor168 = points[168] ?? null;
+    const measurement = convertFacePoseToScene(matrixPose, anchor168);
+    if (!measurement) {
+      if (anchor.visible && now - lastFaceDetectedAt <= trackingConfig.lostFaceHoldMs) {
+        anchorStateText.textContent = "holding pose";
+        setStatus("Holding pose");
+        updateDebugReadout();
+        return;
+      }
+      anchor.visible = false;
+      hasSmoothedPose = false;
+      hasLockedAnchorPosition = false;
+      anchorStateText.textContent = "pose unavailable";
+      setStatus("Pose unavailable");
       return;
     }
 
-    anchor.visible = false;
-    hasSmoothedPose = false;
-    hasLockedAnchorPosition = false;
-    anchorStateText.textContent = "pose unavailable";
-    setStatus("Pose unavailable");
+    lastFaceDetectedAt = now;
+    placeCubeFromFace(measurement);
+    setStatus("Tracking face");
     return;
   }
 
-  lastFaceDetectedAt = now;
-  placeCubeFromFace(measurement);
-  setStatus("Tracking face");
+  if (anchor.visible && trackingSource === "face" && now - lastFaceDetectedAt <= trackingConfig.lostFaceHoldMs) {
+    anchorStateText.textContent = "holding pose";
+    setStatus("Holding pose");
+    updateDebugReadout();
+    return;
+  }
+
+  anchor.visible = false;
+  hasSmoothedPose = false;
+  hasLockedAnchorPosition = false;
+  trackingSource = null;
+  FLY_IN.state = "idle";
+  anchorStateText.textContent = "no face";
+  setStatus("Face lost");
 }
 
 async function enableCamera() {
@@ -709,6 +957,7 @@ async function enableCamera() {
 
 function renderFrame() {
   updateFaceTracking();
+  applyVertexDeformation(performance.now());
   renderer.render(scene, camera);
   animationFrameId = window.requestAnimationFrame(renderFrame);
 }
@@ -747,6 +996,10 @@ for (const input of [
 
 smoothingInput.addEventListener("input", () => {
   smoothingValue.textContent = Number(smoothingInput.value).toFixed(2);
+});
+
+wingFlapInput?.addEventListener("change", () => {
+  if (!wingFlapInput.checked) resetVertexDeformation();
 });
 
 resetButton.addEventListener("click", resetTweaks);
