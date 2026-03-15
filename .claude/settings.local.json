@@ -8,7 +8,9 @@
       "mcp__playwright__browser_evaluate",
       "mcp__playwright__browser_click",
       "Bash(lsof:*)",
-      "Bash(git fetch:*)"
+      "Bash(git fetch:*)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)"
     ]
   }
 }

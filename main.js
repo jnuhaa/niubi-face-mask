@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { FaceLandmarker, HandLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
+import { initPostProcess, setEnabled, setPixelSize, renderPostProcess, resizePostProcess } from "./postprocess.js";
 
 const FACE_LANDMARKER_MODEL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
@@ -382,6 +383,7 @@ function resizeStage() {
   debugContext.setTransform(dpr, 0, 0, dpr, 0, 0);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+  resizePostProcess(width, height);
 }
 
 function updateDebugReadout() {
@@ -958,6 +960,7 @@ async function enableCamera() {
 function renderFrame() {
   updateFaceTracking();
   applyVertexDeformation(performance.now());
+  renderPostProcess();
   renderer.render(scene, camera);
   animationFrameId = window.requestAnimationFrame(renderFrame);
 }
@@ -1044,6 +1047,20 @@ loadSelectedModel().catch(setError);
 applyTweaks();
 setStatus("Idle");
 checkBrowserSupport();
+initPostProcess(video, stage);
+const asciiToggleInput = document.querySelector("#asciiToggleInput");
+if (asciiToggleInput) {
+  asciiToggleInput.addEventListener("change", () => setEnabled(asciiToggleInput.checked));
+}
+const pixelSizeInput = document.querySelector("#pixelSizeInput");
+const pixelSizeValue = document.querySelector("#pixelSizeValue");
+if (pixelSizeInput) {
+  pixelSizeInput.addEventListener("input", () => {
+    const v = Number(pixelSizeInput.value);
+    pixelSizeValue.textContent = v;
+    setPixelSize(v);
+  });
+}
 window.addEventListener("pointerdown", () => {
   enableCamera().catch((error) => {
     setStatus("Startup failed");

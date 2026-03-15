@@ -69,6 +69,19 @@
 
       <div class="debug-group">
         <label class="check-row">
+          <input id="asciiToggleInput" type="checkbox" checked />
+          <span>ASCII effect</span>
+        </label>
+      </div>
+
+      <label>
+        <span>Pixel Size</span>
+        <input id="pixelSizeInput" type="range" min="4" max="20" step="1" value="8" />
+        <output id="pixelSizeValue">8</output>
+      </label>
+
+      <div class="debug-group">
+        <label class="check-row">
           <input id="showModelInput" type="checkbox" checked />
           <span>Show model</span>
         </label>
