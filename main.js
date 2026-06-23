@@ -1,7 +1,14 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { FaceLandmarker, HandLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
-import { initPostProcess, setEnabled, setPixelSize, renderPostProcess, resizePostProcess } from "./postprocess.js";
+import {
+  initPostProcess,
+  setEnabled,
+  setPixelSize,
+  setPostProcessOptions,
+  renderPostProcess,
+  resizePostProcess,
+} from "./postprocess.js";
 
 const FACE_LANDMARKER_MODEL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
@@ -50,6 +57,31 @@ const wingFlapInput = document.querySelector("#wingFlapInput");
 
 const smoothingInput = document.querySelector("#smoothingInput");
 const smoothingValue = document.querySelector("#smoothingValue");
+const asciiToggleInput = document.querySelector("#asciiToggleInput");
+const pixelSizeInput = document.querySelector("#pixelSizeInput");
+const pixelSizeValue = document.querySelector("#pixelSizeValue");
+const charSpacingXInput = document.querySelector("#charSpacingXInput");
+const charSpacingXValue = document.querySelector("#charSpacingXValue");
+const charSpacingYInput = document.querySelector("#charSpacingYInput");
+const charSpacingYValue = document.querySelector("#charSpacingYValue");
+const charsetInput = document.querySelector("#charsetInput");
+const charsetValue = document.querySelector("#charsetValue");
+const customCharsetRow = document.querySelector("#customCharsetRow");
+const customCharsetInput = document.querySelector("#customCharsetInput");
+const customCharsetValue = document.querySelector("#customCharsetValue");
+const brightnessInput = document.querySelector("#brightnessInput");
+const brightnessValue = document.querySelector("#brightnessValue");
+const contrastInput = document.querySelector("#contrastInput");
+const contrastValue = document.querySelector("#contrastValue");
+const invertInput = document.querySelector("#invertInput");
+const colorModeInput = document.querySelector("#colorModeInput");
+const colorModeValue = document.querySelector("#colorModeValue");
+const customColorRow = document.querySelector("#customColorRow");
+const customColorInput = document.querySelector("#customColorInput");
+const customColorValue = document.querySelector("#customColorValue");
+const asciiOpacityInput = document.querySelector("#asciiOpacityInput");
+const asciiOpacityValue = document.querySelector("#asciiOpacityValue");
+const maskAsciiInput = document.querySelector("#maskAsciiInput");
 
 let animationFrameId = 0;
 let videoStream = null;
@@ -205,6 +237,44 @@ function updateValueLabels() {
   rotateYValue.textContent = Number(rotateYInput.value).toFixed(2);
 }
 
+function updatePostProcessControls() {
+  const pixelSize = Number(pixelSizeInput?.value ?? 12);
+  const charSpacingX = Number(charSpacingXInput?.value ?? 1);
+  const charSpacingY = Number(charSpacingYInput?.value ?? 1);
+  const charOpacity = Number(asciiOpacityInput?.value ?? 0.9);
+  const charsetLabel = charsetInput.options[charsetInput.selectedIndex]?.textContent ?? charsetInput.value;
+  const colorModeLabel = colorModeInput.options[colorModeInput.selectedIndex]?.textContent ?? colorModeInput.value;
+
+  pixelSizeValue.textContent = String(pixelSize);
+  charSpacingXValue.textContent = charSpacingX.toFixed(2);
+  charSpacingYValue.textContent = charSpacingY.toFixed(2);
+  charsetValue.textContent = charsetLabel;
+  customCharsetValue.textContent = String(Array.from(customCharsetInput.value || "").length);
+  brightnessValue.textContent = String(Number(brightnessInput.value));
+  contrastValue.textContent = Number(contrastInput.value).toFixed(2);
+  colorModeValue.textContent = colorModeLabel;
+  customColorValue.textContent = customColorInput.value;
+  asciiOpacityValue.textContent = charOpacity.toFixed(2);
+
+  customCharsetRow.hidden = charsetInput.value !== "custom";
+  customColorRow.hidden = colorModeInput.value !== "custom";
+
+  setPixelSize(pixelSize);
+  setPostProcessOptions({
+    brightness: Number(brightnessInput.value),
+    contrast: Number(contrastInput.value),
+    invert: invertInput.checked,
+    charset: charsetInput.value,
+    customCharset: customCharsetInput.value,
+    colorMode: colorModeInput.value,
+    customColor: customColorInput.value,
+    charOpacity,
+    charSpacingX,
+    charSpacingY,
+    maskAsAscii: maskAsciiInput.checked,
+  });
+}
+
 function getVideoCoverMetrics() {
   const stageWidth = stage.clientWidth;
   const stageHeight = stage.clientHeight;
@@ -296,6 +366,16 @@ function updateMaterialDebug() {
         return;
       }
 
+      if (!child.userData.whiteWireMaterial) {
+        child.userData.whiteWireMaterial = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 1,
+          depthWrite: false,
+        });
+      }
+
+      child.material = child.userData.whiteWireMaterial;
       child.material.wireframe = wireframeInput.checked;
       child.material.needsUpdate = true;
     });
@@ -960,8 +1040,8 @@ async function enableCamera() {
 function renderFrame() {
   updateFaceTracking();
   applyVertexDeformation(performance.now());
-  renderPostProcess();
   renderer.render(scene, camera);
+  renderPostProcess();
   animationFrameId = window.requestAnimationFrame(renderFrame);
 }
 
@@ -1000,6 +1080,7 @@ for (const input of [
 smoothingInput.addEventListener("input", () => {
   smoothingValue.textContent = Number(smoothingInput.value).toFixed(2);
 });
+smoothingValue.textContent = Number(smoothingInput.value).toFixed(2);
 
 wingFlapInput?.addEventListener("change", () => {
   if (!wingFlapInput.checked) resetVertexDeformation();
@@ -1047,20 +1128,30 @@ loadSelectedModel().catch(setError);
 applyTweaks();
 setStatus("Idle");
 checkBrowserSupport();
-initPostProcess(video, stage);
-const asciiToggleInput = document.querySelector("#asciiToggleInput");
+initPostProcess(video, stage, canvas);
 if (asciiToggleInput) {
   asciiToggleInput.addEventListener("change", () => setEnabled(asciiToggleInput.checked));
+  setEnabled(asciiToggleInput.checked);
 }
-const pixelSizeInput = document.querySelector("#pixelSizeInput");
-const pixelSizeValue = document.querySelector("#pixelSizeValue");
-if (pixelSizeInput) {
-  pixelSizeInput.addEventListener("input", () => {
-    const v = Number(pixelSizeInput.value);
-    pixelSizeValue.textContent = v;
-    setPixelSize(v);
-  });
+
+for (const input of [
+  pixelSizeInput,
+  charSpacingXInput,
+  charSpacingYInput,
+  charsetInput,
+  customCharsetInput,
+  brightnessInput,
+  contrastInput,
+  invertInput,
+  colorModeInput,
+  customColorInput,
+  asciiOpacityInput,
+  maskAsciiInput,
+]) {
+  input.addEventListener("input", updatePostProcessControls);
+  input.addEventListener("change", updatePostProcessControls);
 }
+updatePostProcessControls();
 window.addEventListener("pointerdown", () => {
   enableCamera().catch((error) => {
     setStatus("Startup failed");

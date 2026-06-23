@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SOF WebXR Test</title>
-    <script type="module" crossorigin src="/assets/index-BHrlrRmO.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DlJeMoX9.css">
+    <script type="module" crossorigin src="/assets/index-CTErohwx.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Ddf60t-n.css">
   </head>
   <body>
     <aside class="panel">
@@ -19,16 +19,11 @@
         <button id="resetButton" type="button">Reset</button>
       </div>
 
-      <div class="meta">
-        <div>Status <span id="statusText">Idle</span></div>
-        <div>
-          Model
-          <span>
-            <select id="modelSelect"></select>
-          </span>
-        </div>
-        <div>Context <span id="contextText">Checking</span></div>
-        <div>Permission <span id="permissionText">Checking</span></div>
+      <div class="hidden-controls" aria-hidden="true">
+        <span id="statusText">Idle</span>
+        <select id="modelSelect"></select>
+        <span id="contextText">Checking</span>
+        <span id="permissionText">Checking</span>
       </div>
 
       <label>
@@ -62,6 +57,105 @@
         <output id="rotateYValue">0.00</output>
       </label>
 
+      <label>
+        <span>Smoothing</span>
+        <input id="smoothingInput" type="range" min="0" max="0.98" step="0.01" value="0.1" />
+        <output id="smoothingValue">0.70</output>
+      </label>
+
+      <div class="control-group">
+        <h2>ASCII Appearance</h2>
+        <label class="check-row">
+          <input id="asciiToggleInput" type="checkbox" checked />
+          <span>ASCII effect</span>
+        </label>
+
+        <label>
+          <span>Pixel Size</span>
+          <input id="pixelSizeInput" type="range" min="4" max="20" step="1" value="12" />
+          <output id="pixelSizeValue">12</output>
+        </label>
+
+        <label>
+          <span>X Spacing</span>
+          <input id="charSpacingXInput" type="range" min="0.4" max="2" step="0.05" value="1" />
+          <output id="charSpacingXValue">1.00</output>
+        </label>
+
+        <label>
+          <span>Y Spacing</span>
+          <input id="charSpacingYInput" type="range" min="0.5" max="2" step="0.05" value="1" />
+          <output id="charSpacingYValue">1.00</output>
+        </label>
+
+        <label>
+          <span>Character Set</span>
+          <select id="charsetInput">
+            <option value="standard" selected>Standard (@%#*+=-:. )</option>
+            <option value="blocks">Blocks (█▓▒░ )</option>
+            <option value="detailed">Detailed ($@B%8&WM... )</option>
+            <option value="minimal">Minimal (·░█)</option>
+            <option value="binary">Binary</option>
+            <option value="custom">Custom</option>
+            <option value="letters-alphabet">Letters (A-Z)</option>
+            <option value="letters-lowercase">Letters (a-z)</option>
+            <option value="letters-mixed">Letters (Aa)</option>
+            <option value="letters-symbols">Letters (Symbols)</option>
+          </select>
+          <output id="charsetValue">Standard</output>
+        </label>
+
+        <label id="customCharsetRow" class="optional-row">
+          <span>Custom Set</span>
+          <input id="customCharsetInput" type="text" maxlength="100" value="aura" />
+          <output id="customCharsetValue">4</output>
+        </label>
+
+        <label>
+          <span>Brightness</span>
+          <input id="brightnessInput" type="range" min="-100" max="100" step="1" value="0" />
+          <output id="brightnessValue">0</output>
+        </label>
+
+        <label>
+          <span>Contrast</span>
+          <input id="contrastInput" type="range" min="0" max="3" step="0.01" value="1" />
+          <output id="contrastValue">1.00</output>
+        </label>
+
+        <label class="check-row">
+          <input id="invertInput" type="checkbox" />
+          <span>Invert Color</span>
+        </label>
+
+        <label>
+          <span>Color Mode</span>
+          <select id="colorModeInput">
+            <option value="grayscale" selected>Grayscale</option>
+            <option value="color">Full Color</option>
+            <option value="custom">Custom</option>
+          </select>
+          <output id="colorModeValue">Grayscale</output>
+        </label>
+
+        <label id="customColorRow" class="optional-row">
+          <span>Custom Color</span>
+          <input id="customColorInput" type="color" value="#ffffff" />
+          <output id="customColorValue">#ffffff</output>
+        </label>
+
+        <label>
+          <span>Opacity</span>
+          <input id="asciiOpacityInput" type="range" min="0" max="1" step="0.01" value="0.9" />
+          <output id="asciiOpacityValue">0.90</output>
+        </label>
+
+        <label class="check-row">
+          <input id="maskAsciiInput" type="checkbox" />
+          <span>Mask through ASCII</span>
+        </label>
+      </div>
+
       <div class="debug-group">
         <label class="check-row">
           <input id="showModelInput" type="checkbox" checked />
@@ -72,36 +166,28 @@
           <span>Wireframe</span>
         </label>
         <label class="check-row">
-          <input id="showAxesInput" type="checkbox" checked />
-          <span>Face axes</span>
-        </label>
-        <label class="check-row">
-          <input id="showProbeInput" type="checkbox" />
-          <span>Debug probe</span>
-        </label>
-        <label class="check-row">
-          <input id="showLandmarksInput" type="checkbox" checked />
-          <span>2D landmarks</span>
-        </label>
-        <label class="check-row">
-          <input id="lockModelInput" type="checkbox" />
-          <span>Lock model to camera</span>
-        </label>
-        <label class="check-row">
-          <input id="scenePreviewInput" type="checkbox" />
-          <span>Scene preview</span>
+          <input id="wingFlapInput" type="checkbox" checked />
+          <span>Wing flap</span>
         </label>
       </div>
 
-      <div class="meta debug-readout">
-        <div>Mask <span id="maskStateText">not loaded</span></div>
-        <div>Anchor <span id="anchorStateText">no face</span></div>
-        <div>Pos <span id="anchorPositionText">0, 0, 0</span></div>
-        <div>Scale <span id="anchorScaleText">0, 0, 0</span></div>
-        <div>Rot <span id="anchorRotationText">0, 0, 0</span></div>
+      <div class="hidden-controls" aria-hidden="true">
+        <input id="showAxesInput" type="checkbox" />
+        <input id="showProbeInput" type="checkbox" />
+        <input id="showLandmarksInput" type="checkbox" />
+        <input id="lockModelInput" type="checkbox" />
+        <input id="scenePreviewInput" type="checkbox" />
       </div>
 
-      <pre id="errorLog">No errors.</pre>
+      <div class="hidden-controls" aria-hidden="true">
+        <span id="maskStateText">not loaded</span>
+        <span id="anchorStateText">no face</span>
+        <span id="anchorPositionText">0, 0, 0</span>
+        <span id="anchorScaleText">0, 0, 0</span>
+        <span id="anchorRotationText">0, 0, 0</span>
+      </div>
+
+      <pre id="errorLog" class="hidden-controls">No errors.</pre>
     </aside>
 
     <main class="stage" id="stage">
